@@ -303,21 +303,23 @@
 
   function getImgUrl(path, size) {
     if (!path) return '';
-    if (/^https?:\/\//i.test(path)) return path;
+    var str = String(path);
+    if (/^https?:\/\//i.test(str)) return str;
+    if (str.charAt(0) !== '/') str = '/' + str;
     var s = size || 'w500';
     try {
       if (window.Lampa && Lampa.TMDB && Lampa.TMDB.image) {
-        return Lampa.TMDB.image('t/p/' + s + path);
+        return Lampa.TMDB.image('t/p/' + s + str);
       }
     } catch (e) {}
-    return 'https://image.tmdb.org/t/p/' + s + path;
+    return 'https://image.tmdb.org/t/p/' + s + str;
   }
 
   function getCardPoster(card) {
     if (!card) return '';
     if (card.poster_path) return getImgUrl(card.poster_path, 'w342');
-    if (card.img) return card.img;
-    if (card.poster) return card.poster;
+    if (card.img) return getImgUrl(card.img, 'w342');
+    if (card.poster) return getImgUrl(card.poster, 'w342');
     if (card.backdrop_path) return getImgUrl(card.backdrop_path, 'w500');
     return '';
   }
@@ -325,8 +327,17 @@
   function getCardBackdrop(card) {
     if (!card) return '';
     if (card.backdrop_path) return getImgUrl(card.backdrop_path, 'w1280');
-    if (card.background_image) return card.background_image;
+    if (card.background_image) return getImgUrl(card.background_image, 'w1280');
     return getCardPoster(card);
+  }
+
+  function getCardWideThumb(card) {
+    if (!card) return '';
+    if (card.backdrop_path) return getImgUrl(card.backdrop_path, 'w780');
+    if (card.background_image) return getImgUrl(card.background_image, 'w780');
+    if (card.poster_path) return getImgUrl(card.poster_path, 'w500');
+    if (card.img) return getImgUrl(card.img, 'w500');
+    return '';
   }
 
   function cardColorFallback(card) {
@@ -349,27 +360,72 @@
     });
   }
 
-  function tmdbGet(endpoint, onOk, onErr) {
-    var url = endpoint;
+  function buildTmdbUrl(endpoint) {
+    var key = '';
     try {
-      if (window.Lampa && Lampa.TMDB && Lampa.TMDB.api) {
-        url = Lampa.TMDB.api(endpoint);
-      } else {
-        var sep = endpoint.indexOf('?') >= 0 ? '&' : '?';
-        url = 'https://api.themoviedb.org/3/' + endpoint + sep + 'language=ru-RU';
+      if (window.Lampa && Lampa.TMDB && typeof Lampa.TMDB.key === 'function') {
+        key = Lampa.TMDB.key();
+      }
+    } catch (e) {}
+    if (!key) key = '4ef0d7355d9ffb5151e987764708ce96';
+
+    var lang = 'ru';
+    try {
+      if (window.Lampa && Lampa.Storage && typeof Lampa.Storage.field === 'function') {
+        lang = Lampa.Storage.field('tmdb_lang') || 'ru';
       }
     } catch (e) {}
 
+    var u = endpoint;
+    if (u.indexOf('api_key=') === -1) {
+      u += (u.indexOf('?') >= 0 ? '&' : '?') + 'api_key=' + encodeURIComponent(key);
+    }
+    if (u.indexOf('language=') === -1) {
+      u += '&language=' + encodeURIComponent(lang);
+    }
+
+    try {
+      if (window.Lampa && Lampa.TMDB && typeof Lampa.TMDB.api === 'function') {
+        return Lampa.TMDB.api(u);
+      }
+    } catch (e) {}
+    return 'https://api.themoviedb.org/3/' + u;
+  }
+
+  function tmdbGet(endpoint, onOk, onErr) {
+    var url = buildTmdbUrl(endpoint);
+
+    function fallbackViaSource() {
+      try {
+        if (window.Lampa && Lampa.Api && Lampa.Api.sources && Lampa.Api.sources.tmdb && typeof Lampa.Api.sources.tmdb.get === 'function') {
+          Lampa.Api.sources.tmdb.get(
+            endpoint,
+            {},
+            function (data) { if (onOk) onOk(data); },
+            function () { if (onErr) onErr(); }
+          );
+          return;
+        }
+      } catch (e) {}
+      if (onErr) onErr();
+    }
+
     if (window.Lampa && Lampa.Reguest) {
       var net = new Lampa.Reguest();
+      net.timeout(10000);
       net.silent(
         url,
         function (data) {
-          if (onOk) onOk(data);
+          if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch (e) {}
+          }
+          if (data && typeof data === 'object' && !data.status_code) {
+            if (onOk) onOk(data);
+          } else {
+            fallbackViaSource();
+          }
         },
-        function () {
-          if (onErr) onErr();
-        }
+        fallbackViaSource
       );
       return net;
     }
@@ -378,7 +434,7 @@
       url: url,
       dataType: 'json',
       success: function (data) { if (onOk) onOk(data); },
-      error: function () { if (onErr) onErr(); }
+      error: fallbackViaSource
     });
     return null;
   }
@@ -487,7 +543,7 @@
     // Base Apple TV Mode overrides (non-destructive: restores stock Lampa if disabled)
     css +=
       'body.atv-mode{background:linear-gradient(135deg,#27506b,#3a2a4d 55%,#0c0e13)!important;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter",system-ui,sans-serif}' +
-      'body.atv-mode .background{opacity:0.42!important;transition:opacity .4s ease}' +
+      'body.atv-mode .background{opacity:0.25!important;transition:opacity .4s ease}' +
       // Hide stock header & sidebar ONLY on our custom Apple TV screens
       'body.atv-mode.atv-custom-screen .head,body.atv-mode.atv-custom-screen .menu{display:none!important}' +
       'body.atv-mode.atv-custom-screen .wrap__left{display:none!important;width:0!important}' +
@@ -495,6 +551,9 @@
       'body.atv-mode.atv-custom-screen .activitys,body.atv-mode.atv-custom-screen .activitys__slides,body.atv-mode.atv-custom-screen .activity,body.atv-mode.atv-custom-screen .activity__body{top:0!important;left:0!important;right:0!important;bottom:0!important;padding:0!important;margin:0!important}' +
 
       // Native Lampa panels & settings glass styling (Page 10)
+      'body.atv-mode .settings{z-index:60!important}' +
+      'body.atv-mode .selectbox{z-index:65!important}' +
+      'body.atv-mode .modal{z-index:75!important}' +
       'body.atv-mode .settings__content,body.atv-mode .selectbox__content,body.atv-mode .modal__content{' +
         'background:rgba(20,26,42,' + panelAlpha + ')!important;' + blurCss +
         'border-left:1px solid rgba(255,255,255,0.14);' +
@@ -510,14 +569,15 @@
       'body.atv-mode .settings-param__value{color:#ffb547!important;font-weight:600}' +
       'body.atv-mode .settings-param.focus .settings-param__value{color:#9a5800!important}' +
 
-      // Top Navigation Bar (Page 1, 4, 5, 6)
+      // Top Navigation Bar (Page 1, 4, 5, 6) — z-index below Lampa Settings/Select/Modal
       '#' + TOPBAR_ID + '{' +
-        'position:fixed;top:0;left:0;right:0;z-index:45;height:4.8em;padding:0 3.2em;' +
+        'position:fixed;top:0;left:0;right:0;z-index:15;height:4.8em;padding:0 3.2em;' +
         'display:none;align-items:center;justify-content:space-between;box-sizing:border-box;' +
         'background:linear-gradient(180deg,rgba(12,14,19,0.72) 0%,rgba(12,14,19,0) 100%);' +
         'transition:opacity .3s ease,transform .3s ease;' +
       '}' +
       'body.atv-mode.atv-custom-screen #' + TOPBAR_ID + '{display:flex}' +
+      'body.settings--open #' + TOPBAR_ID + ',body.selectbox--open #' + TOPBAR_ID + ',body.modal--open #' + TOPBAR_ID + '{opacity:0.2;pointer-events:none}' +
       'body.atv-trailer-fs-active #' + TOPBAR_ID + '{opacity:0;pointer-events:none;transform:translateY(-1em)}' +
       '.atv-tb-info{display:flex;align-items:center;gap:0.75em;white-space:nowrap;min-width:11em}' +
       '.atv-tb-time{font-size:1.5em;font-weight:700;color:#fff;letter-spacing:-0.02em}' +
@@ -527,42 +587,47 @@
       '.atv-tb-btn{' +
         'height:2.55em;padding:0 1.15em;border-radius:0.75em;border:0;background:transparent;' +
         'color:#c5cad5;font-size:0.98em;font-weight:600;display:flex;align-items:center;justify-content:center;' +
-        'cursor:pointer;white-space:nowrap;transition:background-color .18s ease,color .18s ease,transform .18s ease' +
+        'cursor:pointer;white-space:nowrap;transition:background-color .18s ease,color .18s ease,transform .18s ease,box-shadow .18s ease' +
       '}' +
-      '.atv-tb-btn.atv-active{background:rgba(255,255,255,0.18);color:#fff}' +
-      '.atv-tb-btn.atv-focus{background:#fff!important;color:#0c0e13!important;transform:scale(1.05);box-shadow:0 6px 20px rgba(0,0,0,0.35)}' +
+      '.atv-tb-btn.atv-active{background:#fff;color:#0c0e13}' +
+      '.atv-tb-btn.atv-focus{background:#fff!important;color:#0c0e13!important;transform:scale(1.06);box-shadow:0 0 0 3px #ffb547,0 6px 20px rgba(0,0,0,0.4)}' +
       '.atv-tb-settings{min-width:6.5em;justify-content:flex-end;display:flex}' +
 
-      // Screen Container (common across Home / Catalog / My / Search)
+      // Screen Container (exact deep Apple TV twilight gradient from PDF, transparent when trailer plays)
       '.atv-screen{' +
-        'position:relative;width:100%;height:100vh;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;' +
-        'padding:5.4em 3.2em 3.5em;color:#fff;scroll-behavior:smooth' +
+        'position:relative;z-index:5;width:100%;height:100vh;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;' +
+        'padding:5.4em 3.2em 3.5em;color:#fff;scroll-behavior:smooth;' +
+        'background:linear-gradient(135deg,#27506b 0%,#3a2a4d 55%,#0c0e13 100%);transition:background .35s ease,opacity .45s ease' +
       '}' +
+      'body.atv-trailer-playing .atv-screen{background:transparent}' +
+      'body.atv-trailer-playing .background{opacity:0!important}' +
+      'body.atv-trailer-playing .activitys,body.atv-trailer-playing .activity{background:transparent!important}' +
       '.atv-screen::-webkit-scrollbar{display:none}' +
-      'body.atv-trailer-fs-active .atv-screen{opacity:0;pointer-events:none;transition:opacity .45s ease}' +
+      'body.atv-trailer-fs-active .atv-screen{opacity:0;pointer-events:none}' +
 
-      // Shared Glass Panels & Pill Buttons
+      // Shared Glass Panels & Pill Buttons (exact match to Pages 1, 4, 5, 6)
       '.atv-glass{' +
         'background:rgba(255,255,255,' + glassAlpha + ');border:1px solid rgba(255,255,255,0.16);' +
         blurCss + 'border-radius:1.35em' +
       '}' +
       '.atv-btn{' +
         'display:inline-flex;align-items:center;justify-content:center;gap:0.45em;' +
-        'height:2.85em;padding:0 1.45em;border-radius:0.75em;border:1px solid rgba(255,255,255,0.14);' +
-        'background:rgba(255,255,255,0.14);color:#fff;font-size:0.96em;font-weight:600;' +
+        'height:2.85em;padding:0 1.45em;border-radius:0.75em;border:1px solid rgba(255,255,255,0.12);' +
+        'background:rgba(255,255,255,0.13);color:#fff;font-size:0.96em;font-weight:600;' +
         'cursor:pointer;white-space:nowrap;transition:background-color .16s ease,color .16s ease,transform .16s ease,box-shadow .16s ease' +
       '}' +
       '.atv-btn.atv-btn--sm{height:2.2em;padding:0 0.9em;font-size:0.86em;border-radius:0.62em}' +
-      '.atv-btn.atv-btn--selected{background:rgba(255,255,255,0.28);border-color:rgba(255,255,255,0.55);color:#fff}' +
-      '.atv-btn.atv-focus{background:#fff!important;color:#0c0e13!important;border-color:#fff!important;transform:scale(1.05);box-shadow:0 8px 22px rgba(0,0,0,0.4)}' +
+      '.atv-btn.atv-btn--primary,.atv-btn.atv-btn--selected{background:#fff;border-color:#fff;color:#0c0e13}' +
+      '.atv-btn.atv-focus{background:#fff!important;color:#0c0e13!important;border-color:#fff!important;transform:scale(1.06);box-shadow:0 0 0 3px #ffb547,0 8px 22px rgba(0,0,0,0.45)}' +
 
       // Page 1: Hero Banner
       '.atv-hero{' +
         'position:relative;min-height:14.2em;padding:1.8em 2.2em;margin-bottom:1.6em;overflow:hidden;' +
         'display:flex;flex-direction:column;justify-content:flex-end;gap:0.65em;box-sizing:border-box' +
       '}' +
-      '.atv-hero__bg{position:absolute;inset:0;background-size:cover;background-position:center 25%;opacity:0.42;transition:opacity .4s ease}' +
-      '.atv-hero__scrim{position:absolute;inset:0;background:linear-gradient(90deg,rgba(12,14,19,0.88) 0%,rgba(12,14,19,0.45) 55%,rgba(12,14,19,0.18) 100%)}' +
+      '.atv-hero__bg{position:absolute;top:0;left:0;right:0;bottom:0;overflow:hidden;z-index:0}' +
+      '.atv-hero__img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;object-position:center 25%;opacity:0.5;display:block;pointer-events:none}' +
+      '.atv-hero__scrim{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;background:linear-gradient(90deg,rgba(12,14,19,0.88) 0%,rgba(12,14,19,0.45) 55%,rgba(12,14,19,0.18) 100%)}' +
       '.atv-hero__inner{position:relative;z-index:2;display:flex;flex-direction:column;gap:0.6em;max-width:75%}' +
       '.atv-hero__title{margin:0;font-size:2.9em;font-weight:800;line-height:1.05;letter-spacing:-0.02em}' +
       '.atv-hero__meta{font-size:0.98em;color:#d0d5de;line-height:1.35}' +
@@ -574,17 +639,18 @@
       '.atv-row__title{margin:0;font-size:1.2em;font-weight:700;color:#fff}' +
       '.atv-row__track{display:flex;gap:1.15em;overflow-x:auto;overflow-y:visible;padding:0.65em 0.45em 0.9em;margin:-0.65em -0.45em 0;scroll-behavior:smooth}' +
       '.atv-row__track::-webkit-scrollbar{display:none}' +
+      '.atv-card__img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;z-index:0;display:block;pointer-events:none}' +
 
       // Wide Continue Watching Card (Page 1)
       '.atv-card-wide{width:16.5em;flex:0 0 auto;display:flex;flex-direction:column;gap:0.45em;cursor:pointer;position:relative}' +
       '.atv-card-wide__box{' +
         'position:relative;height:7.6em;border-radius:0.85em;overflow:hidden;padding:0.75em;box-sizing:border-box;' +
-        'display:flex;flex-direction:column;justify-content:flex-end;gap:0.45em;background-size:cover;background-position:center;' +
-        'transition:transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s ease,outline-color .18s ease' +
+        'display:flex;flex-direction:column;justify-content:flex-end;gap:0.45em;' +
+        'transition:transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s ease' +
       '}' +
-      '.atv-card-wide__box::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(12,14,19,0.08) 20%,rgba(12,14,19,0.88) 100%)}' +
+      '.atv-card-wide__box::before{content:"";position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;background:linear-gradient(180deg,rgba(12,14,19,0.06) 15%,rgba(12,14,19,0.88) 100%)}' +
       '.atv-card-wide__title{position:relative;z-index:2;font-size:1em;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '.atv-progress{position:relative;z-index:2;height:0.32em;background:rgba(0,0,0,0.48);border-radius:99px;overflow:hidden}' +
+      '.atv-progress{position:relative;z-index:2;height:0.32em;background:rgba(0,0,0,0.52);border-radius:99px;overflow:hidden}' +
       '.atv-progress__bar{height:100%;background:#ffb547;border-radius:99px}' +
       '.atv-card-wide__sub{font-size:0.82em;color:#c5cad5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
 
@@ -595,11 +661,11 @@
       '}' +
       '.atv-card__box{' +
         'position:relative;height:14.8em;border-radius:0.9em;overflow:hidden;padding:0.75em;box-sizing:border-box;' +
-        'display:flex;flex-direction:column;justify-content:flex-end;gap:0.3em;background-size:cover;background-position:center;' +
+        'display:flex;flex-direction:column;justify-content:flex-end;gap:0.3em;' +
         'transition:transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s ease' +
       '}' +
-      '.atv-card__box::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(12,14,19,0) 42%,rgba(12,14,19,0.92) 100%)}' +
-      '.atv-card__badge{position:absolute;top:0.55em;right:0.55em;z-index:2;background:rgba(12,14,19,0.72);color:#ffb547;font-size:0.74em;font-weight:700;padding:0.2em 0.48em;border-radius:0.45em}' +
+      '.atv-card__box::before{content:"";position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;background:linear-gradient(180deg,rgba(12,14,19,0) 42%,rgba(12,14,19,0.92) 100%)}' +
+      '.atv-card__badge{position:absolute;top:0.55em;right:0.55em;z-index:2;background:rgba(12,14,19,0.78);color:#ffb547;font-size:0.74em;font-weight:700;padding:0.2em 0.48em;border-radius:0.45em}' +
       '.atv-card__title{position:relative;z-index:2;font-size:0.96em;font-weight:700;color:#fff;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}' +
       '.atv-card__sub{position:relative;z-index:2;font-size:0.76em;color:#d5dbe6;display:none;line-height:1.3}' +
 
@@ -616,7 +682,7 @@
       // 2. Скользящая рамка
       'body.atv-focus-ring .atv-card.atv-focus .atv-card__box,body.atv-focus-ring .atv-card-wide.atv-focus .atv-card-wide__box{transform:scale(1.04)}' +
       '#' + RING_ID + '{' +
-        'position:fixed;top:0;left:0;pointer-events:none;z-index:60;border-radius:1em;' +
+        'position:fixed;top:0;left:0;pointer-events:none;z-index:18;border-radius:1em;' +
         'box-shadow:0 0 0 3.5px #fff,0 10px 28px rgba(0,0,0,0.45);opacity:0;' +
         'transition:transform .22s cubic-bezier(.22,1,.36,1),width .22s cubic-bezier(.22,1,.36,1),height .22s cubic-bezier(.22,1,.36,1),opacity .15s ease' +
       '}' +
@@ -669,10 +735,10 @@
       '#' + TRAILER_BG_ID + ' .atv-trailer-backdrop{position:absolute;inset:0;background-size:cover;background-position:center;animation:atv-kenburns 18s ease-in-out infinite alternate}' +
       '@keyframes atv-kenburns{from{transform:scale(1)}to{transform:scale(1.12)}}' +
       '#' + TRAILER_BG_ID + ' .atv-trailer-vignette{position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,9,13,0.45) 0%,rgba(7,9,13,0.28) 45%,rgba(7,9,13,0.92) 100%)}' +
-      '.atv-trailer-badge{position:fixed;top:5.2em;right:3.2em;z-index:44;font-size:0.88em;color:#d5dbe6;background:rgba(12,14,19,0.55);padding:0.4em 0.85em;border-radius:0.65em;border:1px solid rgba(255,255,255,0.14);display:none}' +
+      '.atv-trailer-badge{position:fixed;top:5.2em;right:3.2em;z-index:16;font-size:0.88em;color:#d5dbe6;background:rgba(12,14,19,0.55);padding:0.4em 0.85em;border-radius:0.65em;border:1px solid rgba(255,255,255,0.14);display:none}' +
       'body.atv-mode:not(.atv-custom-screen) .atv-trailer-badge{top:1.6em;right:3.2em}' +
       'body.atv-trailer-playing .atv-trailer-badge{display:block}' +
-      'body.atv-trailer-fs-active .atv-trailer-badge{display:none!important}' +
+      'body.settings--open .atv-trailer-badge,body.selectbox--open .atv-trailer-badge,body.modal--open .atv-trailer-badge,body.atv-trailer-fs-active .atv-trailer-badge{display:none!important}' +
 
       '#' + TRAILER_FS_ID + '{' +
         'position:fixed;inset:0;z-index:70;padding:3em 3.6em;box-sizing:border-box;display:none;' +
@@ -728,8 +794,8 @@
       '.atv-pin-key{height:2.7em;border-radius:0.7em;background:rgba(255,255,255,0.14);color:#fff;font-size:1.1em;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer}' +
       '.atv-pin-key.atv-focus{background:#fff!important;color:#0c0e13!important}' +
 
-      // Snow layer (below player, auto-hidden during video playback)
-      '#' + SNOW_ID + '{position:fixed;inset:0;pointer-events:none;z-index:30;overflow:hidden}' +
+      // Snow layer (below topbar and Settings, auto-hidden during video playback)
+      '#' + SNOW_ID + '{position:fixed;inset:0;pointer-events:none;z-index:8;overflow:hidden}' +
       'body.player--open #' + SNOW_ID + '{display:none!important}' +
       '.atv-snow-flake{position:absolute;top:-12px;border-radius:50%;background:#fff;pointer-events:none;will-change:transform;animation:atv-snow-fall linear infinite}' +
       '@keyframes atv-snow-fall{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(34px,106vh,0)}}' +
@@ -1051,13 +1117,54 @@
     bar.find('.atv-tb-btn[data-tab="' + tabId + '"]').addClass('atv-active');
   }
 
+  function openLampaSettings() {
+    stopAllTrailers();
+    hideSlidingRing();
+
+    function isSettingsOpen() {
+      if ($('body').hasClass('settings--open')) return true;
+      try {
+        var enabled = window.Lampa && Lampa.Controller && typeof Lampa.Controller.enabled === 'function' ? Lampa.Controller.enabled() : null;
+        if (enabled && (enabled.name === 'settings' || enabled.name === 'settings_component')) return true;
+      } catch (e) {}
+      return false;
+    }
+
+    try {
+      if (window.Lampa && Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+        Lampa.Controller.toggle('settings');
+      }
+    } catch (e) {}
+
+    setTimeout(function () {
+      if (isSettingsOpen()) return;
+      try {
+        if (window.Lampa && Lampa.Settings && typeof Lampa.Settings.open === 'function') {
+          Lampa.Settings.open();
+          if (isSettingsOpen()) return;
+        }
+      } catch (e) {}
+      try {
+        var gear = $('.head__action.open--settings, .open--settings, .menu__item[data-action="settings"]').first();
+        if (gear.length) {
+          gear.trigger('hover:enter');
+          if (!isSettingsOpen()) gear.trigger('click');
+          if (isSettingsOpen()) return;
+        }
+      } catch (e) {}
+      try {
+        if (window.Lampa && Lampa.Settings && typeof Lampa.Settings.create === 'function') {
+          Lampa.Settings.create('main');
+        }
+      } catch (e) {}
+    }, 60);
+  }
+
   function navigateToTab(tabId) {
     stopAllTrailers();
     hideSlidingRing();
     if (tabId === 'settings') {
-      if (window.Lampa && Lampa.Settings && Lampa.Settings.show) {
-        Lampa.Settings.show();
-      }
+      openLampaSettings();
       return;
     }
 
@@ -1412,22 +1519,33 @@
   // 10. SHARED CARD BUILDER
   // =========================================================================
 
+  function attachImg(container, url) {
+    if (!url) return;
+    var img = $('<img class="atv-card__img" alt="" loading="lazy" />');
+    img.on('error', function () { $(this).remove(); });
+    img.attr('src', url);
+    container.prepend(img);
+  }
+
   function buildPosterCard(card, extraAction) {
     var title = getCardTitle(card);
     var meta = getCardMeta(card);
     var poster = getCardPoster(card);
-    var bg = poster ? 'url("' + poster + '")' : 'none';
     var rate = card.vote_average && card.vote_average > 0 ? Number(card.vote_average).toFixed(1) : '';
 
     var el = $(
       '<div class="atv-card" data-atv-focusable="1">' +
-        '<div class="atv-card__box" style="background-color:' + cardColorFallback(card) + ';background-image:' + bg + '">' +
+        '<div class="atv-card__box">' +
           (rate ? '<div class="atv-card__badge">' + rate + '</div>' : '') +
           '<div class="atv-card__title">' + escHtml(title) + '</div>' +
           '<div class="atv-card__sub">' + escHtml(meta) + '</div>' +
         '</div>' +
       '</div>'
     );
+
+    var box = el.find('.atv-card__box');
+    box.css('background-color', cardColorFallback(card));
+    attachImg(box, poster);
 
     el.data('atvCard', card);
     el.on('atv:enter', function () {
@@ -1439,19 +1557,23 @@
 
   function buildWideCard(card) {
     var title = getCardTitle(card);
-    var img = getCardBackdrop(card);
+    var imgUrl = getCardWideThumb(card);
     var tl = getTimelineInfo(card);
     var pct = tl.percent || 35;
 
     var el = $(
       '<div class="atv-card-wide" data-atv-focusable="1">' +
-        '<div class="atv-card-wide__box" style="background-color:' + cardColorFallback(card) + ';background-image:' + (img ? 'url("' + img + '")' : 'none') + '">' +
+        '<div class="atv-card-wide__box">' +
           '<div class="atv-card-wide__title">' + escHtml(title) + '</div>' +
           '<div class="atv-progress"><div class="atv-progress__bar" style="width:' + pct + '%"></div></div>' +
         '</div>' +
         '<div class="atv-card-wide__sub">' + escHtml(tl.label) + '</div>' +
       '</div>'
     );
+
+    var box = el.find('.atv-card-wide__box');
+    box.css('background-color', cardColorFallback(card));
+    attachImg(box, imgUrl);
 
     el.data('atvCard', card);
     el.on('atv:enter', function () { openFullCard(card); });
@@ -1480,18 +1602,25 @@
 
       var hero = $(
         '<div class="atv-hero atv-glass" data-atv-row="hero">' +
-          '<div class="atv-hero__bg" style="background-image:' + (bg ? 'url("' + bg + '")' : 'none') + '"></div>' +
+          '<div class="atv-hero__bg"></div>' +
           '<div class="atv-hero__scrim"></div>' +
           '<div class="atv-hero__inner">' +
             '<h1 class="atv-hero__title">' + escHtml(getCardTitle(card)) + '</h1>' +
             '<div class="atv-hero__meta">' + escHtml(metaLine) + '</div>' +
             '<div class="atv-hero__actions">' +
-              '<button type="button" class="atv-btn atv-hero-watch" data-atv-focusable="1">Смотреть</button>' +
+              '<button type="button" class="atv-btn atv-btn--primary atv-hero-watch" data-atv-focusable="1">Смотреть</button>' +
               '<button type="button" class="atv-btn atv-hero-more" data-atv-focusable="1">Подробнее</button>' +
             '</div>' +
           '</div>' +
         '</div>'
       );
+
+      if (bg) {
+        var heroImg = $('<img class="atv-hero__img" alt="" />');
+        heroImg.on('error', function () { $(this).remove(); });
+        heroImg.attr('src', bg);
+        hero.find('.atv-hero__bg').append(heroImg);
+      }
 
       hero.find('.atv-hero-watch').on('atv:enter', function () { openFullCard(heroCard); });
       hero.find('.atv-hero-more').on('atv:enter', function () { openFullCard(heroCard); });
@@ -1536,6 +1665,7 @@
 
       var cont = getContinueWatching();
       if (cont.length) {
+        renderHero(cont[0], 'Продолжить просмотр');
         appendRow('Продолжить просмотр', cont, true);
       }
 
@@ -1584,30 +1714,32 @@
         });
       }
 
-      var pending = feedSpecs.length;
-      var results = new Array(feedSpecs.length);
+      var slots = [];
+      for (var s = 0; s < feedSpecs.length; s++) {
+        var slot = $('<div class="atv-row-slot"></div>');
+        root.find('.atv-rows-slot').append(slot);
+        slots.push(slot);
+      }
 
       feedSpecs.forEach(function (spec, idx) {
         tmdbGet(spec.url, function (res) {
-          results[idx] = { title: spec.title, items: (res && res.results) || [] };
-          doneOne();
-        }, function () {
-          results[idx] = { title: spec.title, items: [] };
-          doneOne();
+          var items = (res && res.results) || [];
+          if (!items.length) return;
+          var row = $(
+            '<div class="atv-row" data-atv-row="cards">' +
+              '<div class="atv-row__head"><h2 class="atv-row__title">' + escHtml(spec.title) + '</h2></div>' +
+              '<div class="atv-row__track"></div>' +
+            '</div>'
+          );
+          var track = row.find('.atv-row__track');
+          var lim = Math.min(items.length, 18);
+          for (var i = 0; i < lim; i++) {
+            track.append(buildPosterCard(items[i]));
+          }
+          slots[idx].empty().append(row);
+          if (!root.find('.atv-focus').length) nav.focus();
         });
       });
-
-      function doneOne() {
-        pending--;
-        if (pending === 0) {
-          for (var i = 0; i < results.length; i++) {
-            if (results[i] && results[i].items.length) {
-              appendRow(results[i].title, results[i].items.slice(0, 18), false);
-            }
-          }
-          if (!root.find('.atv-focus').length) nav.focus();
-        }
-      }
 
       return this.render();
     };
@@ -1865,21 +1997,32 @@
     function buildDiscoverEndpoint(pageNum) {
       var isTv = mediaMode === 'tv';
       var endpoint = isTv ? 'discover/tv' : 'discover/movie';
-      var parts = ['sort_by=' + state.sortBy, 'page=' + pageNum, 'vote_count.gte=25'];
+      var parts = ['sort_by=' + state.sortBy, 'page=' + pageNum, 'vote_count.gte=20'];
+      var genreList = state.genres.slice();
 
-      // Collection query
+      // Collection query (merge with_genres if present; skip movie-only certification on TV)
       var cols = COLLECTIONS;
       for (var i = 0; i < cols.length; i++) {
         if (cols[i].id === state.collectionId && cols[i].query) {
-          parts.push(cols[i].query);
           newYearList = cols[i].id === 'newyear';
+          var qParts = cols[i].query.split('&');
+          for (var qi = 0; qi < qParts.length; qi++) {
+            var kv = qParts[qi];
+            if (kv.indexOf('with_genres=') === 0) {
+              var gVal = kv.slice('with_genres='.length);
+              if (genreList.indexOf(gVal) === -1) genreList.push(gVal);
+            } else if (isTv && (kv.indexOf('certification') === 0 || kv.indexOf('with_runtime') === 0)) {
+              // skip movie-only filters on discover/tv
+            } else {
+              parts.push(kv);
+            }
+          }
           break;
         }
       }
       if (state.collectionId === 'any') newYearList = false;
 
       // Genres (cartoon tab enforces genre 16)
-      var genreList = state.genres.slice();
       if (mediaMode === 'cartoon' && genreList.indexOf('16') === -1) {
         genreList.push('16');
       }
